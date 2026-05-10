@@ -44,6 +44,7 @@ export interface VacationListing {
   occupancyRate?: number;     // %
   annualRevenue?: number;
   avgDailyRate?: number;
+  cashOnCash?: number;        // % — after-debt annual cash flow / down payment
   features: string[];
   imageUrl?: string;
   listingUrl?: string;
@@ -60,6 +61,13 @@ export interface WatchdogAlert {
   message: string;
 }
 
+export interface UnderwrightingExtras {
+  shadowYield?: number;       // % cap rate if tenant leaves + re-leased at market
+  cashOnCash?: number;        // % annual cash flow / down payment
+  annualDebtService?: number; // $
+  tenantCreditRating?: string; // S&P e.g. "BBB"
+}
+
 export interface MarketStats {
   location: string;
   avgOccupancy?: number;
@@ -69,7 +77,7 @@ export interface MarketStats {
   medianPrice?: number;
 }
 
-export interface UnderwrightingResult {
+export interface UnderwrightingResult extends UnderwrightingExtras {
   listing: CommercialListing;
   meetsCapRate: boolean;
   meetsLeaseLength: boolean;

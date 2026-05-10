@@ -9,6 +9,30 @@ import { NNN_FILTERS } from "@/lib/filters";
 const CREXI_HOST = "crexi-api.p.rapidapi.com";
 const CREXI_URL = `https://${CREXI_HOST}/api/search`;
 
+const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function postWithRetry(
+  url: string,
+  options: RequestInit,
+  maxRetries = 1          // keep retries low — 429s add up across 16 markets
+): Promise<Response> {
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);  // 6s per request
+    try {
+      const res = await fetch(url, { ...options, signal: controller.signal });
+      clearTimeout(timer);
+      if (res.status === 429) return res;  // don't retry 429 — return immediately
+      return res;
+    } catch (err) {
+      clearTimeout(timer);
+      if (attempt === maxRetries) throw err;
+      await delay(1000);
+    }
+  }
+  return fetch(url, options);
+}
+
 function buildHeaders() {
   return {
     "Content-Type": "application/json",
@@ -78,15 +102,16 @@ export async function searchCrexi(
     sort_order: "desc",
   };
 
-  const res = await fetch(CREXI_URL, {
+  const res = await postWithRetry(CREXI_URL, {
     method: "POST",
     headers: buildHeaders(),
     body: JSON.stringify(payload),
-    next: { revalidate: 3600 }, // cache 1 hour
-  });
+    next: { revalidate: 3600 },
+  } as RequestInit);
 
   if (!res.ok) {
-    throw new Error(`Crexi API error: ${res.status} ${res.statusText}`);
+    console.error(`Crexi API error for ${location}: ${res.status} ${res.statusText}`);
+    return [];
   }
 
   const data = await res.json();
@@ -96,10 +121,29 @@ export async function searchCrexi(
   return raw.map(normalizeCrexiListing);
 }
 
+// Sequential scan with a hard 22s wall-clock budget (leaves buffer for maxDuration=30)
 export async function searchCrexiAllMarkets(): Promise<CommercialListing[]> {
-  const results = await Promise.allSettled(
-    NNN_FILTERS.targetMarkets.map((market) => searchCrexi(market))
-  );
+  const all: CommercialListing[] = [];
+  const seen = new Set<string>();
+  const deadline = Date.now() + 22_000;
 
-  return results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+  for (const market of NNN_FILTERS.targetMarkets) {
+    if (Date.now() >= deadline) {
+      console.warn(`Crexi scan hit 22s budget — stopping at ${market}`);
+      break;
+    }
+    try {
+      const listings = await searchCrexi(market);
+      for (const l of listings) {
+        if (!seen.has(l.id)) {
+          seen.add(l.id);
+          all.push(l);
+        }
+      }
+    } catch {
+      console.warn(`Skipping market ${market} after error`);
+    }
+    await delay(300);
+  }
+  return all;
 }
